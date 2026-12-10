@@ -1,192 +1,152 @@
-QUERIES = [
-    "Long query 1",
-    "Long query 2",
-    "Long query 3",
-    "Long query 4",
-    "Long query 5",
-    "Long query 6",
-    "Long query 7",
-    "Long query 8",
-    "Long query 9",
-    "Long query 10",
-    "Long query 11",
-    "Long query 12",
-    "Long query 13",
-    "Long query 14",
-    "Long query 15",
-    "Long query 16",
-    "Long query 17",
-    "Long query 18",    
-    "Long query 19",
-    "Long query 20"
-]
+from pathlib import Path
+from html import escape
+import re
 
+
+# ---------------------------------------------------------------------------
+# 1. Load the CSV
+# ---------------------------------------------------------------------------
+def load_id_query_answer():
+    csv_path = Path(__file__).with_name("id query answer.csv")
+    text = csv_path.read_text(encoding="utf-8-sig")
+    id_line = re.compile(r"(?m)^([A-Z0-9-]+),\s*$")
+    matches = list(id_line.finditer(text))
+    rows = []
+    for index, match in enumerate(matches):
+        content_start = match.end()
+        content_end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        content = text[content_start:content_end].strip()
+        lines = content.splitlines()
+        if not lines:
+            continue
+        query = lines[0].strip().rstrip(";")
+        answer = "\n".join(lines[1:]).strip()
+        rows.append((match.group(1), query, answer))
+    if not rows:
+        raise ValueError(f"No id/query/answer records found in {csv_path}")
+
+    ids = [row[0] for row in rows]
+    queries = [row[1].strip() for row in rows]
+    answers = [row[2].strip().replace(r"\n", "\n") for row in rows]
+    if len(set(ids)) != len(ids):
+        raise ValueError("Duplicate IDs found in id query answer.csv")
+    return ids, queries, answers
+
+
+STUDY_IDS, QUERIES, ANSWERS = load_id_query_answer()
+
+N_PER_PHASE = 10
+
+# The CSV has ~100 rows but the study only needs 2 * N_PER_PHASE (10 for phase 1,
+# 10 for phase 2). Two options:
+#   False -> use the first 20 rows (phase 1 = rows 1-10, phase 2 = rows 11-20)
+#   True  -> draw 20 rows at random, with a FIXED seed so every participant
+#            (and every restart of the app) gets exactly the same selection
+SAMPLE_RANDOMLY = False
+SAMPLE_SEED = 42
+
+if SAMPLE_RANDOMLY and len(ANSWERS) > 2 * N_PER_PHASE:
+    import random
+    _picked = sorted(random.Random(SAMPLE_SEED).sample(range(len(ANSWERS)), 2 * N_PER_PHASE))
+    STUDY_IDS = [STUDY_IDS[i] for i in _picked]
+    QUERIES = [QUERIES[i] for i in _picked]
+    ANSWERS = [ANSWERS[i] for i in _picked]
+
+if len(ANSWERS) < N_PER_PHASE:
+    raise ValueError(f"Need at least {N_PER_PHASE} answers, CSV has {len(ANSWERS)}")
+
+# Which CSV rows are used in which phase.
+# With >= 20 rows, phase 2 uses rows 10-19; otherwise it reuses rows 0-9.
+PHASE1_INDICES = list(range(N_PER_PHASE))
+PHASE2_INDICES = (
+    list(range(N_PER_PHASE, 2 * N_PER_PHASE))
+    if len(ANSWERS) >= 2 * N_PER_PHASE
+    else PHASE1_INDICES
+)
+
+
+# ---------------------------------------------------------------------------
+# 2. Treatments for the part of the answer in parentheses
+#    The characters "(" and ")" are removed in EVERY condition;
+#    only "deleted" also removes the content.
+# ---------------------------------------------------------------------------
+# Index in CONDITIONS == response_id stored in the ranking data.
+CONDITIONS = ["grey", "yellow", "strike", "plain", "deleted"]
+GROUP_TO_CONDITION = {1: "grey", 2: "yellow", 3: "strike", 4: "plain", 5: "deleted"}
+
+# Simple (non-nested) parentheses.
+PAREN_RE = re.compile(r"\(([^()]*)\)")
+
+STYLES = {
+    "grey": "color:#9a9a9a;",
+    "yellow": "background-color:#fff176;",
+    "strike": "text-decoration:line-through;",
+}
+
+
+def apply_condition(text, condition):
+    """Return HTML for `text` with the parenthesised parts treated per `condition`.
+
+    All text is HTML-escaped; newlines become <br>.
+    """
+    if condition not in CONDITIONS:
+        raise ValueError(f"Unknown condition: {condition}")
+
+    parts = []
+    last = 0
+    for m in PAREN_RE.finditer(text):
+        parts.append(escape(text[last:m.start()]))
+        content = escape(m.group(1))
+        if condition == "deleted":
+            pass  # content removed entirely
+        elif condition == "plain":
+            parts.append(content)  # brackets gone, content unchanged
+        else:
+            parts.append(f'<span style="{STYLES[condition]}">{content}</span>')
+        last = m.end()
+    parts.append(escape(text[last:]))
+    html = "".join(parts)
+
+    if condition == "deleted":
+        # Tidy gaps left by the removed part: "word  ." -> "word."
+        html = re.sub(r"[ \t]{2,}", " ", html)
+        html = re.sub(r"[ \t]+([.,;:!?])", r"\1", html)
+
+    return html.replace("\n", "<br>")
+
+
+# ---------------------------------------------------------------------------
+# 3. Truncation after N sentences (phase 2)
+#    Done on the RAW text before the treatment, so every version shows the same
+#    sentences. Periods inside parentheses do not end a sentence.
+# ---------------------------------------------------------------------------
+def truncate_sentences(text, max_sentences=4):
+    masked = PAREN_RE.sub(lambda m: "\x00" * len(m.group(0)), text)
+    ends = [m.end() for m in re.finditer(r"[.!?]+(?=\s|$)", masked)]
+    if len(ends) <= max_sentences:
+        return text
+    return text[:ends[max_sentences - 1]].rstrip() + " ..."
+
+
+# ---------------------------------------------------------------------------
+# 4. PHASE 1: RESPONSES[group][i] is the HTML answer for CSV row i
+# ---------------------------------------------------------------------------
 RESPONSES = {
-    1: [
-        "Group 1 response to query 1 ...",
-        "Group 1 response to query 2 ...",
-        "Group 1 response to query 3 ...",
-        "Group 1 response to query 4 ...",
-        "Group 1 response to query 5 ...",
-        "Group 1 response to query 6 ...",
-        "Group 1 response to query 7 ...",
-        "Group 1 response to query 8 ...",
-        "Group 1 response to query 9 ...",
-        "Group 1 response to query 10 ...",
-        "Group 1 response to query 11 ...",
-        "Group 1 response to query 12 ...",
-        "Group 1 response to query 13 ...",
-        "Group 1 response to query 14 ...",
-        "Group 1 response to query 15 ...",
-        "Group 1 response to query 16 ...",
-        "Group 1 response to query 17 ...",
-        "Group 1 response to query 18 ...",
-        "Group 1 response to query 19 ...",
-        "Group 1 response to query 20 ..."
-    ],
-    2: [
-        "Group 2 response to query 1 ...",
-        "Group 2 response to query 2 ...",
-        "Group 2 response to query 3 ...",
-        "Group 2 response to query 4 ...",
-        "Group 2 response to query 5 ...",
-        "Group 2 response to query 6 ...",
-        "Group 2 response to query 7 ...",
-        "Group 2 response to query 8 ...",
-        "Group 2 response to query 9 ...",
-        "Group 2 response to query 10 ...",
-        "Group 2 response to query 11 ...",
-        "Group 2 response to query 12 ...",
-        "Group 2 response to query 13 ...",
-        "Group 2 response to query 14 ...",
-        "Group 2 response to query 15 ...",
-        "Group 2 response to query 16 ...",
-        "Group 2 response to query 17 ...",
-        "Group 2 response to query 18 ...",
-        "Group 2 response to query 19 ...",
-        "Group 2 response to query 20 ..."
-    ],
-    3: [ "Group 3 response to query 1 ...", 
-        "Group 3 response to query 2 ...", 
-        "Group 3 response to query 3 ...", 
-        "Group 3 response to query 4 ...", 
-        "Group 3 response to query 5 ...", 
-        "Group 3 response to query 6 ...", 
-        "Group 3 response to query 7 ...", "Group 3 response to query 8 ...", "Group 3 response to query 9 ...", "Group 3 response to query 10 ...", "Group 3 response to query 11 ...", "Group 3 response to query 12 ...", "Group 3 response to query 13 ...", "Group 3 response to query 14 ...", "Group 3 response to query 15 ...", "Group 3 response to query 16 ...", "Group 3 response to query 17 ...", "Group 3 response to query 18 ...", "Group 3 response to query 19 ...", "Group 3 response to query 20 ..." ],
-    4: [ "Group 4 response to query 1 ...", 
-        "Group 4 response to query 2 ...", "Group 4 response to query 3 ...", "Group 4 response to query 4 ...", "Group 4 response to query 5 ...", "Group 4 response to query 6 ...", "Group 4 response to query 7 ...", "Group 4 response to query 8 ...", "Group 4 response to query 9 ...", "Group 4 response to query 10 ...", "Group 4 response to query 11 ...", "Group 4 response to query 12 ...", "Group 4 response to query 13 ...", "Group 4 response to query 14 ...", "Group 4 response to query 15 ...", "Group 4 response to query 16 ...", "Group 4 response to query 17 ...", "Group_4_response_to_query_18_...", "Group_4_response_to_query_19_...", "Group_4_response_to_query_20_..." ],
-    5: [ "Group 5 response to query 1 ...", 
-        "Group_5_response_to_query_2_...", "Group_5_response_to_query_3_...", "Group_5_response_to_query_4_...", "Group_5_response_to_query_5_...", "Group_5_response_to_query_6_...", "Group_5_response_to_query_7_...", "Group_5_response_to_query_8_...", "Group_5_response_to_query_9_...", "Group_5_response_to_query_10_...", "Group_5_response_to_query_11_...", "Group_5_response_to_query_12_...", "Group_5_response_to_query_13_...", "Group_5_response_to_query_14_...", "Group_5_response_to_query_15_...", "Group_5_response_to_query_16_...", "Group_5_response_to_query_17_...", "Group_5_response_to_query_18_...", "Group_5_response_to_query_19_...", "Group_5_response_to_query_20_..." ]}
+    group: [apply_condition(ANSWERS[i], GROUP_TO_CONDITION[group]) for i in PHASE1_INDICES]
+    for group in range(1, 6)
+}
 
+
+# ---------------------------------------------------------------------------
+# 5. PHASE 2: one task per answer, 5 versions in fixed CONDITIONS order
+#    (the frontend shuffles the display order once per participant)
+# ---------------------------------------------------------------------------
 RANKING_TASKS = [
     {
-        "instruction": "Query: round 1",  # NEW: round 1 instruction
-        "responses": [                          
-            "Response text 1 ...",
-            "Response text 2 ...",
-            "Response text 3 ...",
-            "Response text 4 ...",
-            "Response text 5 ...",
-            "Response text 6 ...",
-        ],
-    },
-    {
-        "instruction": "Query: round 2", 
+        "instruction": f"Query: {QUERIES[i]}",
         "responses": [
-            "Response text 1 ...",
-            "Response text 2 ...",
-            "Response text 3 ...",
-            "Response text 4 ...",
-            "Response text 5 ...",
-            "Response text 6 ...",
-        ],
-    },
-        {
-        "instruction": "Query: round 3", 
-        "responses": [
-            "Response text 1 ...",
-            "Response text 2 ...",
-            "Response text 3 ...",
-            "Response text 4 ...",
-            "Response text 5 ...",
-            "Response text 6 ...",
-        ],
-    },
-        {
-        "instruction": "Query: round 4", 
-        "responses": [
-            "Response text 1 ...",
-            "Response text 2 ...",
-            "Response text 3 ...",
-            "Response text 4 ...",
-            "Response text 5 ...",
-            "Response text 6 ...",
-        ],
-    },
-        {
-        "instruction": "Query: round 5", 
-        "responses": [
-            "Response text 1 ...",
-            "Response text 2 ...",
-            "Response text 3 ...",
-            "Response text 4 ...",
-            "Response text 5 ...",
-            "Response text 6 ...",
-        ],
-    },
-        {
-        "instruction": "Query: round 6", 
-        "responses": [
-            "Response text 1 ...",
-            "Response text 2 ...",
-            "Response text 3 ...",
-            "Response text 4 ...",
-            "Response text 5 ...",
-            "Response text 6 ...",
-        ],
-    },
-        {
-        "instruction": "Query: round 7", 
-        "responses": [
-            "Response text 1 ...",
-            "Response text 2 ...",
-            "Response text 3 ...",
-            "Response text 4 ...",
-            "Response text 5 ...",
-            "Response text 6 ...",
-        ],
-    },
-        {
-        "instruction": "Query: round 8", 
-        "responses": [
-            "Response text 1 ...",
-            "Response text 2 ...",
-            "Response text 3 ...",
-            "Response text 4 ...",
-            "Response text 5 ...",
-            "Response text 6 ...",
-        ],
-    },
-        {
-        "instruction": "Query: round 9", 
-        "responses": [
-            "Response text 1 ...",
-            "Response text 2 ...",
-            "Response text 3 ...",
-            "Response text 4 ...",
-            "Response text 5 ...",
-            "Response text 6 ...",
-        ],
-    },
-        {
-        "instruction": "Query: round 10", 
-        "responses": [
-            "Response text 1 ...",
-            "Response text 2 ...",
-            "Response text 3 ...",
-            "Response text 4 ...",
-            "Response text 5 ...",
-            "Response text 6 ...",
+            apply_condition(truncate_sentences(ANSWERS[i], 4), c) for c in CONDITIONS
         ],
     }
+    for i in PHASE2_INDICES
 ]

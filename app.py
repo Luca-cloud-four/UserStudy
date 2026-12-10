@@ -1,9 +1,9 @@
 import uuid
 import random
 import streamlit as st
-from datetime import datetime, timezone
+from datetime import datetime
 from streamlit_sortables import sort_items
-from database import QUERIES, RESPONSES, RANKING_TASKS
+from database import QUERIES, RESPONSES, RANKING_TASKS, CONDITIONS
 from assignment import get_or_assign_group
 
 GROUPS = list(RESPONSES.keys())
@@ -17,18 +17,29 @@ from storage import (
     get_timestamp,
 )
 
-NUM_TRIALS_PHASE1 = 3
-NUM_TRIALS_PHASE2 = 3
-NUM_RESPONSES_TO_RANK = 6
+NUM_TRIALS_PHASE1 = 10
+NUM_TRIALS_PHASE2 = 10
+NUM_RESPONSES_TO_RANK = len(CONDITIONS)  # 5 versions per answer
 MIN_GAP_BETWEEN_REPEATS = 2
 
-if NUM_TRIALS_PHASE1 > len(QUERIES) or NUM_TRIALS_PHASE2 > len(RANKING_TASKS):
+if NUM_TRIALS_PHASE1 > len(RESPONSES[GROUPS[0]]) or NUM_TRIALS_PHASE2 > len(RANKING_TASKS):
     st.error("NUM_TRIALS is larger than the data in database.py")
     st.stop()
 
 if NUM_TRIALS_PHASE1 < MIN_GAP_BETWEEN_REPEATS or NUM_TRIALS_PHASE2 < MIN_GAP_BETWEEN_REPEATS:
     st.error("NUM_TRIALS must be at least MIN_GAP_BETWEEN_REPEATS")
     st.stop()
+
+
+# HTML RENDERING
+# The text is HTML-escaped in database.py, only our <span> styles are raw HTML.
+
+def show_html(html):
+    st.markdown(
+        '<div style="padding:1rem;border-radius:0.5rem;'
+        f'background:rgba(28,131,225,0.1);">{html}</div>',
+        unsafe_allow_html=True,
+    )
 
 
 # PARTICIPANT ID
@@ -55,6 +66,8 @@ if "group" not in st.session_state:
     st.session_state.group = get_or_assign_group(st.session_state.pid, GROUPS)
 
 
+# Display order of the versions in phase 2: shuffled once per participant.
+# order[shown_pos] = index into CONDITIONS (= response_id)
 if "order" not in st.session_state:
     order = list(range(NUM_RESPONSES_TO_RANK))
     random.Random(st.session_state.pid).shuffle(order)
@@ -128,7 +141,7 @@ def show_read_stage(query, response):
     st.info(query)
 
     st.write("**Read what the AI responds:**")
-    st.info(response)
+    show_html(response)  # CHANGED: was st.info(response)
 
     if st.button("Continue", key=f"continue_read_{page}"):
 
@@ -249,6 +262,10 @@ def show_rank_stage(task):
     item = st.session_state.seq2[page2 - 1]
     is_repeat = item in st.session_state.seq2[:page2 - 1]
 
+    # NEW: show the question the answer belongs to
+    st.write("**Imagine you ask an AI the following question:**")
+    st.info(task["instruction"].removeprefix("Query: "))
+
     st.write(
         f"**Rank the {NUM_RESPONSES_TO_RANK} responses: "
         "drag the letters on the right into the fields. "
@@ -269,12 +286,12 @@ def show_rank_stage(task):
     with col_left:
         for shown_pos in range(0, half):
             st.write(f"**Response {letters[shown_pos]}**")
-            st.info(task["responses"][order[shown_pos]])
+            show_html(task["responses"][order[shown_pos]])  # CHANGED
 
     with col_mid:
         for shown_pos in range(half, NUM_RESPONSES_TO_RANK):
             st.write(f"**Response {letters[shown_pos]}**")
-            st.info(task["responses"][order[shown_pos]])
+            show_html(task["responses"][order[shown_pos]])  # CHANGED
 
     with col_right:
         st.write("**Your ranking**")
@@ -340,7 +357,7 @@ def show_rank_stage(task):
                 "trial": page2,
                 "item": item,
                 "is_repeat": int(is_repeat),
-                "response_id": order[shown_pos],
+                "response_id": order[shown_pos],  # index into CONDITIONS
                 "shown_position": shown_pos + 1,
                 "rank": rank_of[letters[shown_pos]],
                 "timestamp": ranking_timestamp,
