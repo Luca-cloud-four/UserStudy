@@ -141,11 +141,13 @@ RESPONSES = {
 # 5. PHASE 2: one task per answer, 5 versions in fixed CONDITIONS order
 #    (the frontend shuffles the display order once per participant)
 # ---------------------------------------------------------------------------
+TRUNCATE_AFTER = 3
+
 RANKING_TASKS = [
     {
         "instruction": f"Query: {QUERIES[i]}",
         "responses": [
-            apply_condition(truncate_sentences(ANSWERS[i], 4), c) for c in CONDITIONS
+            apply_condition(truncate_sentences(ANSWERS[i], TRUNCATE_AFTER), c) for c in CONDITIONS
         ],
     }
     for i in PHASE2_INDICES

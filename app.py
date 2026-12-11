@@ -6,6 +6,8 @@ from streamlit_sortables import sort_items
 from database import QUERIES, RESPONSES, RANKING_TASKS, CONDITIONS
 from assignment import get_or_assign_group
 
+st.set_page_config(layout="wide")
+
 GROUPS = list(RESPONSES.keys())
 
 from storage import (
@@ -66,12 +68,16 @@ if "group" not in st.session_state:
     st.session_state.group = get_or_assign_group(st.session_state.pid, GROUPS)
 
 
-# Display order of the versions in phase 2: shuffled once per participant.
-# order[shown_pos] = index into CONDITIONS (= response_id)
-if "order" not in st.session_state:
-    order = list(range(NUM_RESPONSES_TO_RANK))
-    random.Random(st.session_state.pid).shuffle(order)
-    st.session_state.order = order
+# Shuffle order of the versions in phase 2
+def get_order(trial):
+    """Shuffled display order for one phase 2 trial.
+    Drawn once per trial and stored, so it stays fixed across Streamlit reruns."""
+    key = f"order_{trial}"
+    if key not in st.session_state:
+        order = list(range(NUM_RESPONSES_TO_RANK))
+        random.Random(f"{st.session_state.pid}_rank_{trial}").shuffle(order)
+        st.session_state[key] = order
+    return st.session_state[key]
 
 
 def build_sequence(n, seed_text):
@@ -272,28 +278,27 @@ def show_rank_stage(task):
         f"1 = best, {NUM_RESPONSES_TO_RANK} = worst.**"
     )
 
-    order = st.session_state.order
+    order = get_order(page2)
 
     letters = [
         chr(ord("A") + i)
         for i in range(NUM_RESPONSES_TO_RANK)
     ]
 
-    half = (NUM_RESPONSES_TO_RANK + 1) // 2
+    NUM_COLS = 3
+    per_col = -(-NUM_RESPONSES_TO_RANK // NUM_COLS)  # ceiling division: 5 -> 2
 
-    col_left, col_mid, col_right = st.columns([3, 3, 2])
+    cols = st.columns([3, 3, 3, 2])  # three response columns + ranking column
 
-    with col_left:
-        for shown_pos in range(0, half):
-            st.write(f"**Response {letters[shown_pos]}**")
-            show_html(task["responses"][order[shown_pos]])  # CHANGED
+    for c in range(NUM_COLS):
+        with cols[c]:
+            start = c * per_col
+            end = min(start + per_col, NUM_RESPONSES_TO_RANK)
+            for shown_pos in range(start, end):
+                st.write(f"**Response {letters[shown_pos]}**")
+                show_html(task["responses"][order[shown_pos]])
 
-    with col_mid:
-        for shown_pos in range(half, NUM_RESPONSES_TO_RANK):
-            st.write(f"**Response {letters[shown_pos]}**")
-            show_html(task["responses"][order[shown_pos]])  # CHANGED
-
-    with col_right:
+    with cols[NUM_COLS]:
         st.write("**Your ranking**")
 
         containers = [
@@ -366,7 +371,6 @@ def show_rank_stage(task):
         save_ranking(rows)
 
         st.session_state.page2 += 1
-        st.session_state.stage2 = "instruction"
 
         st.rerun()
 
@@ -401,7 +405,6 @@ elif st.session_state.phase == "disclosure":
 
     disclosure()
 
-
 elif st.session_state.phase == "phase2":
 
     index2 = st.session_state.page2 - 1
@@ -413,7 +416,7 @@ elif st.session_state.phase == "phase2":
     else:
         st.write("**Part 2**")
 
-        st.progress(index2 / len(st.session_state.seq2))
+        st.progress(index2 / len(st.session_state.seq2)) #progress bar 
 
         task = RANKING_TASKS[st.session_state.seq2[index2]]
 
