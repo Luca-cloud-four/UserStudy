@@ -17,6 +17,9 @@ Requirements.json
 .streamlit/secrets.toml
 *.csv
 __pycache__
+consent.md
+debriefing_condition1to4.md
+debriefing_codition5.md
 
 # CLion
 #  JetBrains specific template is maintained in a separate JetBrains.gitignore that can

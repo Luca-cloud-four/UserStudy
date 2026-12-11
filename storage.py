@@ -68,6 +68,31 @@ def save_disclosure(pid, noticed):
         "pid"
     )                                # one answer per participant
 
+def save_consent(pid, consent_timestamp):
+    _save(
+        "consents",
+        {
+            "pid": pid,
+            "consent_given": True,
+            "consent_timestamp": consent_timestamp,
+            "created_at": get_timestamp()
+        },
+        "pid"
+    )
+
+
+def save_debrief(pid, data_permission, question, debrief_timestamp):
+    _save(
+        "debriefs",
+        {
+            "pid": pid,
+            "data_permission": data_permission,
+            "question": question,
+            "debrief_timestamp": debrief_timestamp,
+            "created_at": get_timestamp()
+        },
+        "pid"
+    )
 
 def participant_has_completed(pid):              # True if this participant already finished the study
     result = (get_client().table("completed")    # look into the table "completed"

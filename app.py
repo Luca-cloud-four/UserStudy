@@ -5,11 +5,7 @@ from datetime import datetime
 from streamlit_sortables import sort_items
 from database import QUERIES, RESPONSES, RANKING_TASKS, CONDITIONS
 from assignment import get_or_assign_group
-
-st.set_page_config(layout="wide")
-
-GROUPS = list(RESPONSES.keys())
-
+from pathlib import Path
 from storage import (
     save_rating,
     save_disclosure,
@@ -17,7 +13,17 @@ from storage import (
     participant_has_completed,
     mark_participant_completed,
     get_timestamp,
+    save_consent,
+    save_debrief
 )
+
+CONSENT_TEXT = Path(__file__).with_name("consent.md").read_text(encoding="utf-8")
+DEBRIEF_TEXT_1_THROUGH_4 = Path(__file__).with_name("debriefing_condition1to4.md").read_text(encoding="utf-8")
+DEBRIEF_TEXT_5 = Path(__file__).with_name("debriefing_condition5.md").read_text(encoding="utf-8")
+
+st.set_page_config(layout="wide")
+
+GROUPS = list(RESPONSES.keys())
 
 NUM_TRIALS_PHASE1 = 10
 NUM_TRIALS_PHASE2 = 10
@@ -125,7 +131,7 @@ if "stage" not in st.session_state:
     st.session_state.stage = "read"
 
 if "phase" not in st.session_state:
-    st.session_state.phase = "phase1"
+    st.session_state.phase = "consent"
 
 if "page2" not in st.session_state:
     st.session_state.page2 = 1
@@ -143,10 +149,10 @@ def show_read_stage(query, response):
     if "read_start" not in st.session_state:
         st.session_state.read_start = get_timestamp()
 
-    st.write("**Imagine you ask an AI the following question:**")
+    st.write("**Imagine you ask a large language model the following question:**")
     st.info(query)
 
-    st.write("**Read what the AI responds:**")
+    st.write("**Read what the large languge model responds:**")
     show_html(response)  # CHANGED: was st.info(response)
 
     if st.button("Continue", key=f"continue_read_{page}"):
@@ -227,7 +233,7 @@ def show_rate_stage():
 
 def disclosure():
     answer = st.radio(
-        "The AI responses you read contained ads. Did you notice?",
+        "The responses you read contained ads. Did you notice?",
         ["Yes", "No"],
         index=None,
         key="noticed_ads"
@@ -245,6 +251,60 @@ def disclosure():
 
         st.rerun()
 
+# CONSENT
+
+def show_consent():
+    st.markdown(CONSENT_TEXT)
+
+    agreed = st.checkbox(
+        "I have read the information above and agree to take part in this study.",
+        key="consent_checkbox"
+    )
+
+    # disabled greys the button until the checkbock is ticked
+    if st.button("Start study", disabled=not agreed, key="continue_consent"):
+        st.session_state.consent_timestamp = get_timestamp()
+        save_consent(st.session_state.pid,st.session_state.consent_timestamp)
+        st.session_state.phase="phase1"
+        st.rerun()
+
+# DEBRIEFING
+
+def show_debrief():
+    if st.session_state.group == 5:
+        st.markdown(DEBRIEF_TEXT_5)
+    else:
+        st.markdown(DEBRIEF_TEXT_1_THROUGH_4)
+
+    permission = st.radio(
+        "Now that you know the purpose of the study: do you give permission for the data collected about you to be included in the study?",
+        [
+            "I give permission for the data collected about me to be included in the study.",
+            "I do not give permission; please exclude my data from the study.",
+        ],
+        index=None,
+        key="debrief_permission",
+    )
+
+    st.write("**Do you have any questions or comments about the study?**")
+    questions = st.text_area(
+        "Questions",
+        key="debrief_questions",
+        label_visibility="collapsed",
+    )
+
+    # The button stays disabled until one of the two options is chosen
+    if st.button("Finish", disabled=(permission is None), key="continue_debrief"):
+        data_permission = permission.startswith("I give")   # True or False
+        save_debrief(
+            st.session_state.pid,
+            data_permission,
+            questions,
+            get_timestamp(),
+        )
+        st.session_state.phase = "done"
+        st.rerun()
+        
 
 # INSTRUCTION STAGE
 
@@ -269,7 +329,7 @@ def show_rank_stage(task):
     is_repeat = item in st.session_state.seq2[:page2 - 1]
 
     # NEW: show the question the answer belongs to
-    st.write("**Imagine you ask an AI the following question:**")
+    st.write("**Imagine you ask a large language model the following question:**")
     st.info(task["instruction"].removeprefix("Query: "))
 
     st.write(
@@ -379,7 +439,10 @@ def show_rank_stage(task):
 
 st.title("User Study")
 
-if st.session_state.phase == "phase1":
+if st.session_state.phase == "consent":
+    show_consent()
+
+elif st.session_state.phase == "phase1":
 
     index = st.session_state.page - 1
 
@@ -410,7 +473,7 @@ elif st.session_state.phase == "phase2":
     index2 = st.session_state.page2 - 1
 
     if index2 >= len(st.session_state.seq2):
-        st.session_state.phase = "done"
+        st.session_state.phase = "debrief"
         st.rerun()
 
     else:
@@ -426,6 +489,8 @@ elif st.session_state.phase == "phase2":
         else:
             show_rank_stage(task)
 
+elif st.session_state.phase == "debrief":
+    show_debrief()
 
 else:
 
