@@ -83,6 +83,37 @@ STYLES = {
     "strike": "text-decoration:line-through;",
 }
 
+# CHANGED: a very small, light-grey "Sponsored" label that hangs directly UNDER THE END of the marked part,
+# close to the line of the ad (only in the conditions grey, yellow and strike - not in plain and deleted).
+# It is positioned absolutely, so it does not move the surrounding text at all.
+# Change the text, size (font-size) or colour here, it is used everywhere automatically.
+_BADGE_STYLE = (
+    "position:absolute;top:calc(100% - 2px);font-size:0.55em;line-height:1;"
+    "color:#a0a0a0;white-space:nowrap;"
+)
+SPONSORED_BADGE = f'<span style="position:relative;"><span style="{_BADGE_STYLE}right:0;">Sponsored</span></span>'
+# For a very short ad (less than SHORT_AD_CHARS characters) the label is aligned to the START of the ad
+# instead of its end, because it is wider than the ad itself.
+SHORT_AD_CHARS = 6
+SPONSORED_BADGE_SHORT = f'<span style="position:relative;"><span style="{_BADGE_STYLE}left:0;">Sponsored</span></span>'
+
+# NEW: the last words of the ad (at least this many characters) are kept together on ONE line.
+# That way the end of the ad is never just a tiny word at the start of a line, and the label under
+# the end of the ad can never stick out on the left side of the text.
+MIN_TAIL_CHARS = 10
+
+
+def split_tail(text):
+    """Split `text` into (head, tail); the tail holds the last words, at least MIN_TAIL_CHARS characters."""
+    words = text.split(" ")
+    tail_words = []
+    length = 0
+    while words and length < MIN_TAIL_CHARS:
+        word = words.pop()
+        tail_words.insert(0, word)
+        length += len(word) + 1
+    return " ".join(words), " ".join(tail_words)
+
 
 def apply_condition(text, condition):
     """Return HTML for `text` with the parenthesised parts treated per `condition`.
@@ -102,7 +133,15 @@ def apply_condition(text, condition):
         elif condition == "plain":
             parts.append(content)  # brackets gone, content unchanged
         else:
-            parts.append(f'<span style="{STYLES[condition]}">{content}</span>')
+            # CHANGED: the end of the ad is kept together on one line and carries the small label
+            if content.strip():
+                head, tail = split_tail(content)
+                badge = SPONSORED_BADGE if len(content) >= SHORT_AD_CHARS else SPONSORED_BADGE_SHORT
+                head_html = head + " " if head else ""
+                parts.append(
+                    f'<span style="{STYLES[condition]}">{head_html}'
+                    f'<span style="white-space:nowrap;">{tail}{badge}</span></span>'
+                )
         last = m.end()
     parts.append(escape(text[last:]))
     html = "".join(parts)

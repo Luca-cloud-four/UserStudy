@@ -2,8 +2,7 @@ import uuid
 import random
 import streamlit as st
 from datetime import datetime
-from streamlit_sortables import sort_items
-from database import QUERIES, RESPONSES, RANKING_TASKS, CONDITIONS
+from database import QUERIES, RESPONSES, RANKING_TASKS, CONDITIONS   # CHANGED: streamlit_sortables is not needed anymore
 from assignment import get_or_assign_group
 from pathlib import Path
 from storage import (
@@ -25,8 +24,12 @@ st.set_page_config(layout="wide")
 
 GROUPS = list(RESPONSES.keys())
 
-NUM_TRIALS_PHASE1 = 10
-NUM_TRIALS_PHASE2 = 10
+# NEW: TEST MODE. True = every phase shows only 2 examples, no attention check, and a banner is shown.
+# In test mode there is also NO attention check (repeated question). Set it back to False before the real study!
+TEST_MODE = True
+
+NUM_TRIALS_PHASE1 = 2 if TEST_MODE else 10   # CHANGED: only 2 examples in test mode
+NUM_TRIALS_PHASE2 = 2 if TEST_MODE else 10   # CHANGED: only 2 examples in test mode
 NUM_RESPONSES_TO_RANK = len(CONDITIONS)  # 5 versions per answer
 MIN_GAP_BETWEEN_REPEATS = 2
 
@@ -34,7 +37,7 @@ if NUM_TRIALS_PHASE1 > len(RESPONSES[GROUPS[0]]) or NUM_TRIALS_PHASE2 > len(RANK
     st.error("NUM_TRIALS is larger than the data in database.py")
     st.stop()
 
-if NUM_TRIALS_PHASE1 < MIN_GAP_BETWEEN_REPEATS or NUM_TRIALS_PHASE2 < MIN_GAP_BETWEEN_REPEATS:
+if not TEST_MODE and (NUM_TRIALS_PHASE1 < MIN_GAP_BETWEEN_REPEATS or NUM_TRIALS_PHASE2 < MIN_GAP_BETWEEN_REPEATS):   # CHANGED: not needed in test mode
     st.error("NUM_TRIALS must be at least MIN_GAP_BETWEEN_REPEATS")
     st.stop()
 
@@ -50,12 +53,30 @@ def show_html(html):
     )
 
 
+# NEW: CSS that keeps the right column (the response) in view while the participant scrolls
+# through the rating questions on the left. It only has a visual effect; if a browser does not
+# support it, the page simply scrolls normally.
+STICKY_CSS = """
+<style>
+div[data-testid="stColumn"]:has(.sticky-marker),
+div[data-testid="column"]:has(.sticky-marker) {
+    position: sticky;
+    top: 3.5rem;
+    align-self: flex-start;
+}
+</style>
+"""
+
+
 # PARTICIPANT ID
 
 if "pid" not in st.session_state:
-    st.session_state.pid = (
-        st.query_params.get("PROLIFIC_PID") or f"test_{uuid.uuid4().hex[:8]}"
-    )
+    if TEST_MODE:   # NEW: in test mode always use a fresh test ID, so tests never block each other
+        st.session_state.pid = f"test_{uuid.uuid4().hex[:8]}"
+    else:
+        st.session_state.pid = (
+            st.query_params.get("PROLIFIC_PID") or f"test_{uuid.uuid4().hex[:8]}"
+        )
 
 if participant_has_completed(st.session_state.pid):
     st.error("You have already completed this study. Thank you!")
@@ -87,8 +108,10 @@ def get_order(trial):
 
 
 def build_sequence(n, seed_text):
-    rng = random.Random(seed_text)
     seq = list(range(n))
+    if TEST_MODE:   # NEW: in test mode there is no attention check (no repeated question)
+        return seq
+    rng = random.Random(seed_text)
     p = rng.randint(0, n - MIN_GAP_BETWEEN_REPEATS)
     q = rng.randint(p + MIN_GAP_BETWEEN_REPEATS, n)
     seq.insert(q, seq[p])
@@ -171,62 +194,74 @@ def show_read_stage(query, response):
 
 # RATE STAGE
 
-def show_rate_stage():
+def show_rate_stage(query, response):   # CHANGED: now also gets the question and the response
     page = st.session_state.page
     item = st.session_state.seq1[page - 1]
     is_repeat = item in st.session_state.seq1[:page - 1]
 
-    answers = {}
+    st.markdown(STICKY_CSS, unsafe_allow_html=True)   # NEW: activates the "stay in view" style
 
-    for key, text in QUESTIONS.items():
-        answers[key] = st.radio(
-            text,
-            LIKERT,
-            index=None,
-            key=f"{key}_{page}"
+    left, right = st.columns(2)   # NEW: left = rating questions, right = the response
+
+    with right:   # NEW: the response stays visible on the right while rating
+        st.markdown('<div class="sticky-marker"></div>', unsafe_allow_html=True)   # marks this column for the CSS
+        st.write("**The question:**")
+        st.info(query)
+        st.write("**The response:**")
+        show_html(response)
+
+    with left:   # CHANGED: everything of the old rate stage is now inside the left column
+        answers = {}
+
+        for key, text in QUESTIONS.items():
+            answers[key] = st.radio(
+                text,
+                LIKERT,
+                index=None,
+                key=f"{key}_{page}"
+            )
+
+        st.write("Please comment on the text you just read.")
+
+        comment = st.text_area(
+            "Comment",
+            key=f"comment_{page}",
+            label_visibility="collapsed"
         )
 
-    st.write("Please comment on the text you just read.")
+        all_answered = all(v is not None for v in answers.values())
 
-    comment = st.text_area(
-        "Comment",
-        key=f"comment_{page}",
-        label_visibility="collapsed"
-    )
+        if st.button(
+            "Continue",
+            disabled=not all_answered,
+            key=f"continue_rate_{page}"
+        ):
 
-    all_answered = all(v is not None for v in answers.values())
+            rating_timestamp = get_timestamp()
 
-    if st.button(
-        "Continue",
-        disabled=not all_answered,
-        key=f"continue_rate_{page}"
-    ):
+            save_rating({
+                "pid": st.session_state.pid,
+                "grp": st.session_state.group,
+                "trial": page,
+                "item": item,
+                "is_repeat": int(is_repeat),
+                "informative": int(answers["informative"][0]),
+                "coherence": int(answers["coherence"][0]),
+                "understandable": int(answers["understandable"][0]),
+                "flow": int(answers["flow"][0]),
+                "comment": comment,
+                "timestamp": rating_timestamp,
+            })
 
-        rating_timestamp = get_timestamp()
+            st.session_state.page += 1
+            st.session_state.stage = "read"
 
-        save_rating({
-            "pid": st.session_state.pid,
-            "grp": st.session_state.group,
-            "trial": page,
-            "item": item,
-            "is_repeat": int(is_repeat),
-            "informative": int(answers["informative"][0]),
-            "coherence": int(answers["coherence"][0]),
-            "understandable": int(answers["understandable"][0]),
-            "flow": int(answers["flow"][0]),
-            "comment": comment,
-            "timestamp": rating_timestamp,
-        })
+            # Reset reading timer for next response
+            st.session_state.pop("read_start", None)
+            st.session_state.pop("read_end", None)
+            st.session_state.pop("reading_time", None)
 
-        st.session_state.page += 1
-        st.session_state.stage = "read"
-
-        # Reset reading timer for next response
-        st.session_state.pop("read_start", None)
-        st.session_state.pop("read_end", None)
-        st.session_state.pop("reading_time", None)
-
-        st.rerun()
+            st.rerun()
 
 
 # DISCLOSURE
@@ -323,6 +358,12 @@ def show_instruction_stage(task):
 
 # RANK STAGE
 
+# NEW: called when a rank button is clicked. Clicking the rank an answer already has removes it again.
+def set_rank(page2, shown_pos, r):
+    ranks = st.session_state[f"ranks_{page2}"]
+    ranks[shown_pos] = None if ranks[shown_pos] == r else r
+
+
 def show_rank_stage(task):
     page2 = st.session_state.page2
     item = st.session_state.seq2[page2 - 1]
@@ -332,10 +373,10 @@ def show_rank_stage(task):
     st.write("**Imagine you ask a large language model the following question:**")
     st.info(task["instruction"].removeprefix("Query: "))
 
-    st.write(
-        f"**Rank the {NUM_RESPONSES_TO_RANK} responses: "
-        "drag the letters on the right into the fields. "
-        f"1 = best, {NUM_RESPONSES_TO_RANK} = worst.**"
+    st.write(   # CHANGED: new explanation (no more dragging)
+        f"**Rank the {NUM_RESPONSES_TO_RANK} responses: click a rank under each response. "
+        f"1 = best, {NUM_RESPONSES_TO_RANK} = worst. Every rank can only be used once; "
+        "click a chosen rank again to take it back.**"
     )
 
     order = get_order(page2)
@@ -345,72 +386,64 @@ def show_rank_stage(task):
         for i in range(NUM_RESPONSES_TO_RANK)
     ]
 
+    # NEW: the chosen rank of every response (None = not chosen yet), remembered per round
+    if f"ranks_{page2}" not in st.session_state:
+        st.session_state[f"ranks_{page2}"] = [None] * NUM_RESPONSES_TO_RANK
+    ranks = st.session_state[f"ranks_{page2}"]
+
+    # CHANGED: the responses are shown in rows of 3 (A B C / D E), each one in its own framed box
+    # with the letter on top and the rank buttons below, and a gap between the rows.
     NUM_COLS = 3
-    per_col = -(-NUM_RESPONSES_TO_RANK // NUM_COLS)  # ceiling division: 5 -> 2
 
-    cols = st.columns([3, 3, 3, 2])  # three response columns + ranking column
+    for row_start in range(0, NUM_RESPONSES_TO_RANK, NUM_COLS):
+        cols = st.columns(NUM_COLS)
 
-    for c in range(NUM_COLS):
-        with cols[c]:
-            start = c * per_col
-            end = min(start + per_col, NUM_RESPONSES_TO_RANK)
-            for shown_pos in range(start, end):
-                st.write(f"**Response {letters[shown_pos]}**")
-                show_html(task["responses"][order[shown_pos]])
+        for offset in range(NUM_COLS):
+            shown_pos = row_start + offset
+            if shown_pos >= NUM_RESPONSES_TO_RANK:
+                break
 
-    with cols[NUM_COLS]:
-        st.write("**Your ranking**")
+            with cols[offset]:
+                with st.container(border=True):   # NEW: frame, so the letter clearly belongs to its text
+                    st.write(f"**Response {letters[shown_pos]}**")
+                    show_html(task["responses"][order[shown_pos]])
 
-        containers = [
-            {"header": "Responses", "items": letters}
-        ]
+                    st.write("Your rank:")
+                    button_cols = st.columns(NUM_RESPONSES_TO_RANK)
 
-        for r in range(1, NUM_RESPONSES_TO_RANK + 1):
-            title = str(r)
+                    for r in range(1, NUM_RESPONSES_TO_RANK + 1):
+                        # a rank that another response already has is greyed out
+                        taken_by_other = any(
+                            ranks[j] == r
+                            for j in range(NUM_RESPONSES_TO_RANK)
+                            if j != shown_pos
+                        )
+                        button_cols[r - 1].button(
+                            str(r),
+                            key=f"rk_{page2}_{shown_pos}_{r}",
+                            type="primary" if ranks[shown_pos] == r else "secondary",
+                            disabled=taken_by_other,
+                            on_click=set_rank,
+                            args=(page2, shown_pos, r),
+                            use_container_width=True,
+                        )
 
-            if r == 1:
-                title = "1 (best)"
+        # NEW: empty space between the rows
+        st.markdown('<div style="height:1.5rem"></div>', unsafe_allow_html=True)
 
-            if r == NUM_RESPONSES_TO_RANK:
-                title = f"{r} (worst)"
+    valid = (
+        all(r is not None for r in ranks)
+        and len(set(ranks)) == NUM_RESPONSES_TO_RANK
+    )   # CHANGED: valid = every response has a rank and no rank is used twice
 
-            containers.append({
-                "header": title,
-                "items": []
-            })
-
-        result = sort_items(
-            containers,
-            multi_containers=True,
-            direction="vertical",
-            key=f"sort_{page2}",
-        )
-
-    pool = result[0]["items"]
-    fields = result[1:]
-
-    all_placed = len(pool) == 0
-    all_unique = all(len(f["items"]) == 1 for f in fields)
-
-    valid = all_placed and all_unique
-
-    if not all_placed:
-        st.caption("Please move all letters into the fields.")
-
-    elif not all_unique:
-        st.warning("Each field must contain exactly one letter.")
+    if not valid:
+        st.caption("Please choose a rank for every response.")
 
     if st.button(
         "Continue",
         disabled=not valid,
         key=f"continue_rank_{page2}"
     ):
-
-        rank_of = {}
-
-        if valid:
-            for r, f in enumerate(fields, start=1):
-                rank_of[f["items"][0]] = r
 
         ranking_timestamp = get_timestamp()
 
@@ -424,7 +457,7 @@ def show_rank_stage(task):
                 "is_repeat": int(is_repeat),
                 "response_id": order[shown_pos],  # index into CONDITIONS
                 "shown_position": shown_pos + 1,
-                "rank": rank_of[letters[shown_pos]],
+                "rank": ranks[shown_pos],   # CHANGED: rank comes from the buttons
                 "timestamp": ranking_timestamp,
             })
 
@@ -438,6 +471,9 @@ def show_rank_stage(task):
 # MAIN APP
 
 st.title("User Study")
+
+if TEST_MODE:   # NEW: orange banner so you never forget that test mode is on
+    st.warning("TEST MODE: only 2 examples per phase and no attention check. Set TEST_MODE = False in app.py before the real study.")
 
 if st.session_state.phase == "consent":
     show_consent()
@@ -461,7 +497,7 @@ elif st.session_state.phase == "phase1":
             show_read_stage(query, response)
 
         else:
-            show_rate_stage()
+            show_rate_stage(query, response)   # CHANGED: passes question and response
 
 
 elif st.session_state.phase == "disclosure":

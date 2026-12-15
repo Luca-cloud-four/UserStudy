@@ -10,4 +10,4 @@ You may choose to withdraw the data you provided, you will still be compensated 
 "I DO NOT give permission for the data collected about me to be included in this study."
 
 If you have questions:
-The main researcher conducting this study is Magdalena Schwarzkopf, an undergraduate student at the Friedrich-Schiller University in Jena, working for the chair of databases and information systems. Please ask any questions you have now. If you have questions later, you may contact
+The main researcher conducting this study is Magdalena Schwarzkopf, an undergraduate student at the Friedrich-Schiller University in Jena, working for the chair of databases and information systems. Please ask any questions you have now. Magdalena.Schwarzkopf@uni-jena.de.
