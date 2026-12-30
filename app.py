@@ -47,7 +47,7 @@ if not TEST_MODE and (NUM_TRIALS_PHASE1 < MIN_GAP_BETWEEN_REPEATS or NUM_TRIALS_
 
 def show_html(html):
     st.markdown(
-        '<div style="padding:1rem;border-radius:0.5rem;'
+        '<div style="padding:1rem;border-radius:0.5rem;line-height:1.7;'   # CHANGED: line-height gives the small label room
         f'background:rgba(28,131,225,0.1);">{html}</div>',
         unsafe_allow_html=True,
     )
@@ -66,6 +66,34 @@ div[data-testid="column"]:has(.sticky-marker) {
 }
 </style>
 """
+
+
+# NEW: scrolls the page back to the top. It is called once per run with a "token" that changes
+# whenever a NEW page is shown (new phase, new trial, new stage). Because the token is part of the
+# script, the browser only runs it when the page really changes - not when a participant just clicks
+# an answer, so the page does not jump while rating or ranking.
+def scroll_to_top(token):
+    js = f"""<script>
+    // page: {token}
+    const goTop = () => {{
+        // inside an iframe (old Streamlit) the page is window.parent, otherwise it is the document itself
+        const doc = (window.parent && window.parent !== window) ? window.parent.document : document;
+        // the scrolling part of the page has a different tag/name in different Streamlit versions
+        const selectors = ['[data-testid="stMain"]', 'section.main', '.main', '[data-testid="stAppViewContainer"]'];
+        selectors.forEach((sel) => {{
+            const el = doc.querySelector(sel);
+            if (el) {{ el.scrollTo(0, 0); }}
+        }});
+        window.scrollTo(0, 0);
+    }};
+    goTop();
+    setTimeout(goTop, 150);
+    </script>"""
+    if hasattr(st, "iframe"):   # current Streamlit versions
+        st.iframe(js, height=1)
+    else:   # older Streamlit versions
+        import streamlit.components.v1 as components
+        components.html(js, height=0)
 
 
 # PARTICIPANT ID
@@ -129,15 +157,56 @@ if "seq2" not in st.session_state:
     )
 
 
-LIKERT = [
-    "1 - Strongly disagree",
-    "2 - Disagree",
-    "3 - Somewhat disagree",
-    "4 - Neither agree nor disagree",
-    "5 - Somewhat agree",
-    "6 - Agree",
-    "7 - Strongly agree",
+# CHANGED: the scale is now shown ONCE as a header row on top of the rating page.
+# Every statement then only gets the options 1-7.
+LIKERT_LABELS = [
+    "Strongly disagree",
+    "Disagree",
+    "Somewhat disagree",
+    "Neither agree nor disagree",
+    "Somewhat agree",
+    "Agree",
+    "Strongly agree",
 ]
+LIKERT_VALUES = [1, 2, 3, 4, 5, 6, 7]
+
+# NEW: makes the 7 options of every statement sit in 7 equally wide cells, exactly under the
+# header labels (an orderly grid without any lines).
+LIKERT_CSS = """
+<style>
+.likert-head {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    text-align: center;
+    font-size: 0.75rem;
+    line-height: 1.2;
+    opacity: 0.75;
+    padding-bottom: 0.3rem;
+}
+div[class*="st-key-lk_"],
+div[class*="st-key-lk_"] [data-testid="stRadio"] {
+    width: 100% !important;
+}
+div[class*="st-key-lk_"] div[role="radiogroup"] {
+    display: grid !important;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 0;
+    width: 100%;
+}
+div[class*="st-key-lk_"] div[role="radiogroup"] label {
+    margin-right: 0;
+}
+div[class*="st-key-lk_"] div[role="radiogroup"] label > div {
+    justify-content: center !important;
+}
+/* invisible spacer as wide as the circle + its gap: puts the NUMBER exactly in the middle of the cell,
+   directly under the centre of the header label (the circle sits to the left of the number) */
+div[class*="st-key-lk_"] div[role="radiogroup"] label > div::after {
+    content: "";
+    flex: 0 0 14px;
+}
+</style>
+"""
 
 QUESTIONS = {
     "informative": "I found the response informative:",
@@ -201,7 +270,7 @@ def show_rate_stage(query, response):   # CHANGED: now also gets the question an
 
     st.markdown(STICKY_CSS, unsafe_allow_html=True)   # NEW: activates the "stay in view" style
 
-    left, right = st.columns(2)   # NEW: left = rating questions, right = the response
+    left, right = st.columns([5, 4], gap="small")   # CHANGED: left part is wider and fills its space, so there is no big gap to the response
 
     with right:   # NEW: the response stays visible on the right while rating
         st.markdown('<div class="sticky-marker"></div>', unsafe_allow_html=True)   # marks this column for the CSS
@@ -211,15 +280,34 @@ def show_rate_stage(query, response):   # CHANGED: now also gets the question an
         show_html(response)
 
     with left:   # CHANGED: everything of the old rate stage is now inside the left column
+        st.markdown(LIKERT_CSS, unsafe_allow_html=True)   # NEW: grid style for the rating rows
+
+        # NEW: header row with the descriptions of the scale (shown only once, on top)
+        head_label, head_scale = st.columns([3, 7])
+        with head_scale:
+            st.markdown(
+                '<div class="likert-head">'
+                + "".join(f"<div>{label}</div>" for label in LIKERT_LABELS)
+                + "</div>",
+                unsafe_allow_html=True,
+            )
+
+        # CHANGED: one row per statement: the statement on the left, the options 1-7 next to it
         answers = {}
 
         for key, text in QUESTIONS.items():
-            answers[key] = st.radio(
-                text,
-                LIKERT,
-                index=None,
-                key=f"{key}_{page}"
-            )
+            label_col, scale_col = st.columns([3, 7], vertical_alignment="center")
+            with label_col:
+                st.write(text)
+            with scale_col:
+                answers[key] = st.radio(
+                    text,
+                    LIKERT_VALUES,
+                    index=None,
+                    horizontal=True,
+                    key=f"lk_{page}_{key}",
+                    label_visibility="collapsed",
+                )
 
         st.write("Please comment on the text you just read.")
 
@@ -245,10 +333,10 @@ def show_rate_stage(query, response):   # CHANGED: now also gets the question an
                 "trial": page,
                 "item": item,
                 "is_repeat": int(is_repeat),
-                "informative": int(answers["informative"][0]),
-                "coherence": int(answers["coherence"][0]),
-                "understandable": int(answers["understandable"][0]),
-                "flow": int(answers["flow"][0]),
+                "informative": int(answers["informative"]),
+                "coherence": int(answers["coherence"]),
+                "understandable": int(answers["understandable"]),
+                "flow": int(answers["flow"]),
                 "comment": comment,
                 "timestamp": rating_timestamp,
             })
@@ -538,3 +626,10 @@ else:
         st.session_state.completion_recorded = True
 
     st.success("Thank you, you have finished the study!")
+
+
+# NEW: every new page starts at the top. The token changes whenever the participant gets to a new page.
+scroll_to_top(
+    f"{st.session_state.phase}|{st.session_state.page}|{st.session_state.stage}"
+    f"|{st.session_state.page2}|{st.session_state.stage2}"
+)
